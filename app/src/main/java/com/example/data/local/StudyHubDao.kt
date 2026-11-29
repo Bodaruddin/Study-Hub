@@ -394,6 +394,9 @@ interface StudyHubDao {
     @Query("UPDATE cached_materials SET downloadedOffline = 0, downloadedAtMillis = 0")
     suspend fun clearAllMaterialDownloads()
 
+    @Query("UPDATE cached_exam_papers SET downloadedOffline = 0")
+    suspend fun clearAllExamPaperDownloads()
+
     @Transaction
     suspend fun replaceUserBookmarks(userId: String, items: List<CachedBookmarkEntity>) {
         clearUserBookmarks(userId)
@@ -416,10 +419,14 @@ interface StudyHubDao {
     suspend fun replaceUserDownloads(userId: String, items: List<CachedDownloadEntity>) {
         clearUserDownloads(userId)
         clearAllMaterialDownloads()
+        clearAllExamPaperDownloads()
         if (items.isNotEmpty()) {
             upsertDownloads(items)
             val now = System.currentTimeMillis()
-            items.forEach { d -> setMaterialDownloaded(d.materialId, true, now) }
+            items.forEach { d ->
+                setMaterialDownloaded(d.materialId, true, now)
+                setExamPaperDownloaded(d.materialId, true)
+            }
         }
     }
 }

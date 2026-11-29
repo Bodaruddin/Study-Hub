@@ -63,6 +63,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.local.StudyHubDatabase
+import com.example.data.model.LibraryDownloadsHelper
 import com.example.data.model.StudyMaterial
 import com.example.data.model.SubjectItem
 import com.example.data.remote.AuthManager
@@ -449,8 +450,20 @@ private fun StudentShellScreen(
     val visibleBookmarks = remember(bookmarks, visibleMaterialIds) {
         bookmarks.filter { it.materialId in visibleMaterialIds }
     }
-    val visibleDownloads = remember(downloads, visibleMaterialIds) {
-        downloads.filter { it.materialId in visibleMaterialIds }
+    val visibleDownloads = remember(
+        downloads,
+        visibleMaterials,
+        downloadedMaterialIds,
+        visibleExamPapers,
+        downloadedPaperIds
+    ) {
+        LibraryDownloadsHelper.mergeVisibleDownloads(
+            downloads = downloads,
+            visibleMaterials = visibleMaterials,
+            downloadedMaterialIds = downloadedMaterialIds,
+            visibleExamPapers = visibleExamPapers,
+            downloadedPaperIds = downloadedPaperIds
+        )
     }
     val visibleProgress = remember(readingProgress, visibleMaterialIds) {
         readingProgress.filter { it.materialId in visibleMaterialIds }
@@ -659,6 +672,7 @@ private fun StudentShellScreen(
                         downloads = visibleDownloads,
                         recentProgress = visibleProgress,
                         allMaterials = visibleMaterials,
+                        allExamPapers = visibleExamPapers,
                         syncStatus = syncStatus,
                         pendingSyncCount = pendingSyncCount,
                         initialTab = libraryInitialTab,
@@ -668,6 +682,9 @@ private fun StudentShellScreen(
                             selectedTab = 1
                         },
                         onRemoveBookmark = viewModel::toggleBookmark,
+                        onRemoveDownloadMaterial = viewModel::toggleDownload,
+                        onRemoveDownloadExamPaper = viewModel::toggleExamPaperDownload,
+                        onLoadAttachments = viewModel::loadAttachmentsForParent,
                         onSyncNow = viewModel::triggerManualSync,
                         onOpenSearch = { subRoute = StudentSubRoute.SEARCH },
                         onBack = { selectedTab = 0 }

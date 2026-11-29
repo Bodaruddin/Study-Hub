@@ -20,21 +20,28 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DownloadForOffline
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -52,9 +59,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.BookmarkRecord
 import com.example.data.model.DownloadRecord
+import com.example.data.model.ExamPaper
+import com.example.data.model.MaterialType
+import com.example.data.model.PaperCategory
 import com.example.data.model.ReadingProgressRecord
+import com.example.data.model.ResolvedPaperAttachment
 import com.example.data.model.StudyMaterial
 import com.example.data.model.SyncStatus
+import com.example.ui.components.PaperAttachmentGallery
 import com.example.ui.components.SubjectIconBadge
 import com.example.ui.components.SyncStatusBadge
 import com.example.ui.components.Tactile3DCard
@@ -68,18 +80,74 @@ fun LibraryScreen(
     downloads: List<DownloadRecord>,
     recentProgress: List<ReadingProgressRecord>,
     allMaterials: List<StudyMaterial>,
+    allExamPapers: List<ExamPaper> = emptyList(),
     syncStatus: SyncStatus,
     pendingSyncCount: Int,
     initialTab: Int = 0,
     onOpenMaterial: (StudyMaterial) -> Unit,
     onRemoveBookmark: (StudyMaterial) -> Unit,
+    onRemoveDownloadMaterial: (StudyMaterial) -> Unit = {},
+    onRemoveDownloadExamPaper: (ExamPaper) -> Unit = {},
+    onLoadAttachments: suspend (String) -> Result<List<ResolvedPaperAttachment>> = { Result.success(emptyList()) },
     onSyncNow: () -> Unit,
     onOpenSearch: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab) }
+    var viewingPaper by remember { mutableStateOf<ExamPaper?>(null) }
     val materialMap = remember(allMaterials) { allMaterials.associateBy { it.id } }
+    val examPaperMap = remember(allExamPapers) { allExamPapers.associateBy { it.id } }
+
+    LaunchedEffect(allExamPapers) {
+        if (viewingPaper != null && allExamPapers.none { it.id == viewingPaper?.id && it.published }) {
+            viewingPaper = null
+        }
+    }
+
+    if (viewingPaper != null) {
+        val currentPaper = viewingPaper!!
+        AlertDialog(
+            onDismissRequest = { viewingPaper = null },
+            title = { Text(currentPaper.title, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "Class ${currentPaper.classGrade} • ${currentPaper.subjectName} • Year ${currentPaper.year} • ${currentPaper.fileSizeLabel}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = ElectricPurple
+                    )
+                    PaperAttachmentGallery(
+                        parentId = currentPaper.id,
+                        onLoadAttachments = onLoadAttachments
+                    )
+                    if (currentPaper.contentText.isNotBlank()) {
+                        Text(
+                            text = currentPaper.contentText,
+                            style = MaterialTheme.typography.bodyMedium,
+                            lineHeight = 20.sp
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    onRemoveDownloadExamPaper(currentPaper)
+                    viewingPaper = null
+                }) {
+                    Text("Remove Offline")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { viewingPaper = null }) {
+                    Text("Close")
+                }
+            }
+        )
+    }
 
     Column(
         modifier = modifier
@@ -229,7 +297,14 @@ fun LibraryScreen(
                     } else {
                         items(downloads, key = { it.id }) { dl ->
                             val mat = materialMap[dl.materialId]
+                            val paper = examPaperMap[dl.materialId]
+                            val isExamPaper = paper != null
                             val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+                            val typeLabel = when {
+                                paper != null -> PaperCategory.fromKey(paper.paperCategory).label
+                                mat != null -> MaterialType.fromKey(mat.materialType).label
+                                else -> "Offline"
+                            }
                             Tactile3DCard(
                                 faceBrush = if (isDark) {
                                     Brush.linearGradient(listOf(Color(0xFF183D32).copy(alpha = 0.88f), Color(0xFF0F2922).copy(alpha = 0.86f)))
@@ -243,8 +318,15 @@ fun LibraryScreen(
                                 shadowColor = GreenStart,
                                 highlightBorderColor = Color.White.copy(alpha = if (isDark) 0.38f else 0.92f),
                                 borderEndColor = Color.White.copy(alpha = if (isDark) 0.14f else 0.38f),
-                                onClick = { if (mat != null) onOpenMaterial(mat) },
-                                modifier = Modifier.fillMaxWidth()
+                                onClick = {
+                                    when {
+                                        mat != null -> onOpenMaterial(mat)
+                                        paper != null -> viewingPaper = paper
+                                    }
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("library_download_item_${dl.materialId}")
                             ) {
                                 Row(
                                     modifier = Modifier.padding(12.dp),
@@ -255,7 +337,7 @@ fun LibraryScreen(
                                             .size(46.dp)
                                             .shadow(3.dp, RoundedCornerShape(12.dp))
                                             .clip(RoundedCornerShape(12.dp))
-                                            .background(Color(0xFF056E3D))
+                                            .background(if (isExamPaper) Color(0xFF9E1120) else Color(0xFF056E3D))
                                             .padding(bottom = 2.dp)
                                     ) {
                                         Box(
@@ -263,12 +345,18 @@ fun LibraryScreen(
                                                 .fillMaxSize()
                                                 .clip(RoundedCornerShape(12.dp))
                                                 .background(
-                                                    Brush.linearGradient(listOf(Color(0xFF20E084), Color(0xFF09A35B)))
+                                                    Brush.linearGradient(
+                                                        if (isExamPaper) {
+                                                            listOf(Color(0xFFFF5E66), Color(0xFFDC1F32))
+                                                        } else {
+                                                            listOf(Color(0xFF20E084), Color(0xFF09A35B))
+                                                        }
+                                                    )
                                                 ),
                                             contentAlignment = Alignment.Center
                                         ) {
                                             Icon(
-                                                imageVector = Icons.Rounded.DownloadForOffline,
+                                                imageVector = if (isExamPaper) Icons.Rounded.PictureAsPdf else Icons.Rounded.DownloadForOffline,
                                                 contentDescription = null,
                                                 tint = Color.White
                                             )
@@ -276,14 +364,36 @@ fun LibraryScreen(
                                     }
                                     Spacer(modifier = Modifier.width(12.dp))
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Text(dl.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                                         Text(
-                                            text = "Class ${dl.classGrade} • ${dl.subjectName} • ${dl.fileSizeLabel}",
+                                            text = dl.title,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "Class ${dl.classGrade} • ${dl.subjectName} • $typeLabel • ${dl.fileSizeLabel}",
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
-                                    Icon(Icons.Rounded.CheckCircle, contentDescription = "Downloaded", tint = GreenStart)
+                                    IconButton(
+                                        onClick = {
+                                            when {
+                                                mat != null -> onRemoveDownloadMaterial(mat)
+                                                paper != null -> onRemoveDownloadExamPaper(paper)
+                                            }
+                                        },
+                                        modifier = Modifier.testTag("library_remove_download_${dl.materialId}")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.CheckCircle,
+                                            contentDescription = "Remove offline download",
+                                            tint = GreenStart
+                                        )
+                                    }
                                 }
                             }
                         }

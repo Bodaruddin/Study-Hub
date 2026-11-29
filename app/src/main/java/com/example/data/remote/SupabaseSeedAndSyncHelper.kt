@@ -270,7 +270,11 @@ class SupabaseSeedAndSyncHelper(
                 dao.replaceUserDownloads(uid, downloads)
             } else if (downloads.isNotEmpty()) {
                 dao.upsertDownloads(downloads)
-                downloads.forEach { d -> dao.setMaterialDownloaded(d.materialId, true, System.currentTimeMillis()) }
+                val now = System.currentTimeMillis()
+                downloads.forEach { d ->
+                    dao.setMaterialDownloaded(d.materialId, true, now)
+                    dao.setExamPaperDownloaded(d.materialId, true)
+                }
             }
 
             Result.success(Unit)

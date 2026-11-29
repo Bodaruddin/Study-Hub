@@ -498,6 +498,12 @@ class StudyHubRepository(
                         createdAtMillis = now
                     )
                 )
+                try {
+                    syncHelper.loadAttachmentsForParent(material.id, isCurrentUserAdmin())
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                }
             }
             syncManager.flushPendingSync(uid)
             Result.success(Unit)
@@ -508,9 +514,118 @@ class StudyHubRepository(
         }
     }
 
-    suspend fun toggleExamPaperDownload(paper: ExamPaper, currentlyDownloaded: Boolean) {
-        requireUserId()
-        dao.setExamPaperDownloaded(paper.id, !currentlyDownloaded)
+    suspend fun toggleExamPaperDownload(
+        uid: String,
+        paper: ExamPaper,
+        currentlyDownloaded: Boolean
+    ): Result<Unit> {
+        return try {
+            val activeUid = requireUserId()
+            check(activeUid == uid) { "Cannot modify downloads for another user." }
+            val docId = "dl_${paper.id}"
+            val syncKey = "download_${uid}_${paper.id}"
+            val now = System.currentTimeMillis()
+            if (currentlyDownloaded) {
+                dao.setExamPaperDownloaded(paper.id, false)
+                dao.deleteDownloadByMaterial(uid, paper.id)
+                dao.enqueueSync(
+                    PendingSyncEntity(
+                        syncKey = syncKey,
+                        userId = uid,
+                        actionType = OfflineSyncManager.ACTION_DELETE_DOWNLOAD,
+                        targetId = docId,
+                        payloadJson = "{}",
+                        createdAtMillis = now
+                    )
+                )
+            } else {
+                dao.setExamPaperDownloaded(paper.id, true)
+                dao.upsertDownload(
+                    CachedDownloadEntity(
+                        id = docId,
+                        userId = uid,
+                        materialId = paper.id,
+                        title = paper.title,
+                        subjectName = paper.subjectName,
+                        classGrade = paper.classGrade,
+                        fileSizeLabel = paper.fileSizeLabel,
+                        downloadedAtMillis = now
+                    )
+                )
+                val payload = JSONObject().apply {
+                    put("materialId", paper.id)
+                    put("title", paper.title)
+                    put("subjectName", paper.subjectName)
+                    put("classGrade", paper.classGrade)
+                    put("fileSizeLabel", paper.fileSizeLabel)
+                }
+                dao.enqueueSync(
+                    PendingSyncEntity(
+                        syncKey = syncKey,
+                        userId = uid,
+                        actionType = OfflineSyncManager.ACTION_ADD_DOWNLOAD,
+                        targetId = docId,
+                        payloadJson = payload.toString(),
+                        createdAtMillis = now
+                    )
+                )
+                try {
+                    syncHelper.loadAttachmentsForParent(paper.id, isCurrentUserAdmin())
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                }
+            }
+            syncManager.flushPendingSync(uid)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun reconcileLegacyOfflineDownloads(uid: String) {
+        if (uid.isBlank()) return
+        val existingDownloadIds = dao.observeDownloads(uid).first().map { it.materialId }.toSet()
+        val legacyPapers = dao.observeAllExamPapers().first().filter {
+            it.downloadedOffline && it.id !in existingDownloadIds
+        }
+        if (legacyPapers.isEmpty()) return
+        val now = System.currentTimeMillis()
+        legacyPapers.forEachIndexed { idx, paper ->
+            val docId = "dl_${paper.id}"
+            val ts = now + idx
+            dao.upsertDownload(
+                CachedDownloadEntity(
+                    id = docId,
+                    userId = uid,
+                    materialId = paper.id,
+                    title = paper.title,
+                    subjectName = paper.subjectName,
+                    classGrade = paper.classGrade,
+                    fileSizeLabel = paper.fileSizeLabel,
+                    downloadedAtMillis = ts
+                )
+            )
+            val payload = JSONObject().apply {
+                put("materialId", paper.id)
+                put("title", paper.title)
+                put("subjectName", paper.subjectName)
+                put("classGrade", paper.classGrade)
+                put("fileSizeLabel", paper.fileSizeLabel)
+            }
+            dao.enqueueSync(
+                PendingSyncEntity(
+                    syncKey = "download_${uid}_${paper.id}",
+                    userId = uid,
+                    actionType = OfflineSyncManager.ACTION_ADD_DOWNLOAD,
+                    targetId = docId,
+                    payloadJson = payload.toString(),
+                    createdAtMillis = ts
+                )
+            )
+        }
     }
 
     suspend fun recordReadingProgressOfflineFirst(uid: String, material: StudyMaterial, progressPercent: Long) {

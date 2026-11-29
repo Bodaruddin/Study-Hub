@@ -182,6 +182,7 @@ class StudyHubViewModel(
     init {
         viewModelScope.launch {
             repository.ensureLocalSeedData()
+            repository.reconcileLegacyOfflineDownloads(currentUserId)
             syncManager.attachUser(currentUserId)
             syncManager.flushPendingSync(currentUserId)
             val ensured = repository.ensureUserProfile(currentUserId, currentUserName, currentUserEmail)
@@ -431,7 +432,7 @@ class StudyHubViewModel(
     fun toggleExamPaperDownload(paper: ExamPaper) {
         val current = downloadedPaperIds.value.contains(paper.id)
         viewModelScope.launch {
-            repository.toggleExamPaperDownload(paper, current)
+            repository.toggleExamPaperDownload(currentUserId, paper, current)
             _snackbarMessage.value = if (current) "Removed offline PDF" else "Exam paper saved offline"
         }
     }
