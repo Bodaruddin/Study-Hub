@@ -6,6 +6,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -58,6 +59,8 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -66,6 +69,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.R
 import com.example.data.model.SyncStatus
 import com.example.ui.theme.BlueEnd
 import com.example.ui.theme.BlueStart
@@ -129,30 +133,19 @@ fun StudyHubBrandLogo(
                 modifier = Modifier
                     .fillMaxSize()
                     .clip(RoundedCornerShape(13.dp))
-                    .background(
-                        Brush.linearGradient(listOf(Color(0xFF9E6BFF), Color(0xFF5D3DFB), Color(0xFF3A7BFD)))
-                    )
+                    .background(Color(0xFFF8F4FE))
                     .border(
                         width = 1.dp,
-                        brush = Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.78f), Color.White.copy(alpha = 0.14f))),
+                        brush = Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.88f), Color.White.copy(alpha = 0.24f))),
                         shape = RoundedCornerShape(13.dp)
                     ),
                 contentAlignment = Alignment.Center
             ) {
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    drawRect(
-                        brush = Brush.linearGradient(
-                            colors = listOf(Color.White.copy(alpha = 0.30f), Color.Transparent),
-                            start = Offset.Zero,
-                            end = Offset(size.width * 0.65f, size.height * 0.65f)
-                        )
-                    )
-                }
-                Icon(
-                    imageVector = Icons.Rounded.School,
+                Image(
+                    painter = painterResource(id = R.drawable.img_app_icon),
                     contentDescription = "StudyHub logo",
-                    tint = Color.White,
-                    modifier = Modifier.size(24.dp)
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
                 )
             }
         }

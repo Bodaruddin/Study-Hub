@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
@@ -76,6 +77,7 @@ import com.example.data.model.AnnouncementItem
 import com.example.data.model.AppSettings
 import com.example.data.model.ChapterItem
 import com.example.data.model.ExamPaper
+import com.example.data.model.ExamPaperGrouping
 import com.example.data.model.MaterialType
 import com.example.data.model.PaperAttachmentDraft
 import com.example.data.model.PaperCategory
@@ -91,6 +93,7 @@ import com.example.data.model.UserProfile
 import com.example.data.remote.AttachmentMediaHelper
 import com.example.data.remote.SupabaseConnectionStatus
 import com.example.ui.components.AdminAttachmentDraftStrip
+import com.example.ui.components.SubjectIconBadge
 import com.example.ui.components.Tactile3DCard
 import com.example.ui.theme.DangerRed
 import com.example.ui.theme.ElectricPurple
@@ -171,10 +174,12 @@ fun AdminSubmoduleScaffold(
     onOpenSupabaseSetup: () -> Unit,
     onSwitchToStudent: () -> Unit
 ) {
-    BackHandler { onBackToDashboard() }
-
     var showPaperDialog by remember { mutableStateOf(false) }
     var editingPaper by remember { mutableStateOf<ExamPaper?>(null) }
+    var paperDialogSubject by remember { mutableStateOf<SubjectItem?>(null) }
+    var activePaperSubject by remember { mutableStateOf<SubjectItem?>(null) }
+    var paperClassFilter by remember { mutableStateOf<Long?>(null) }
+    var paperCategoryFilter by remember { mutableStateOf<PaperCategory?>(null) }
     var showChapterDialog by remember { mutableStateOf(false) }
     var editingChapter by remember { mutableStateOf<ChapterItem?>(null) }
     var pendingDelete by remember { mutableStateOf<Triple<String, String, () -> Unit>?>(null) }
@@ -183,6 +188,29 @@ fun AdminSubmoduleScaffold(
     var studentSearchQuery by remember { mutableStateOf("") }
     var studentFilterMode by remember { mutableStateOf("All") }
     var expandedQuizIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+
+    LaunchedEffect(module) {
+        if (module != AdminModule.PAPERS) {
+            activePaperSubject = null
+        }
+    }
+
+    LaunchedEffect(subjects) {
+        activePaperSubject?.let { current ->
+            val updated = subjects.firstOrNull { it.id == current.id }
+            if (updated != null) {
+                activePaperSubject = updated
+            }
+        }
+    }
+
+    BackHandler {
+        if (module == AdminModule.PAPERS && activePaperSubject != null) {
+            activePaperSubject = null
+        } else {
+            onBackToDashboard()
+        }
+    }
 
     pendingDelete?.let { (delTitle, delMsg, onConfirm) ->
         AdminConfirmDeleteDialog(
@@ -257,11 +285,19 @@ fun AdminSubmoduleScaffold(
         AdminExamPaperEditorDialog(
             subjects = subjects,
             initialPaper = target,
+            initialSubject = paperDialogSubject ?: activePaperSubject,
+            initialCategory = paperCategoryFilter ?: PaperCategory.PREVIOUS_YEAR,
             availableGrades = availableGrades,
             onLoadAttachments = onLoadAttachments,
+            onQuickCreateSubject = {
+                showPaperDialog = false
+                editingPaper = null
+                onOpenAddSubject()
+            },
             onDismiss = {
                 showPaperDialog = false
                 editingPaper = null
+                paperDialogSubject = null
             },
             onSave = { paper, drafts, onDone ->
                 onSaveExamPaper(paper, target == null, drafts) { ok ->
@@ -269,6 +305,7 @@ fun AdminSubmoduleScaffold(
                     if (ok) {
                         showPaperDialog = false
                         editingPaper = null
+                        paperDialogSubject = null
                     }
                 }
             }
@@ -292,7 +329,13 @@ fun AdminSubmoduleScaffold(
                 modifier = Modifier.weight(1f)
             ) {
                 IconButton(
-                    onClick = onBackToDashboard,
+                    onClick = {
+                        if (module == AdminModule.PAPERS && activePaperSubject != null) {
+                            activePaperSubject = null
+                        } else {
+                            onBackToDashboard()
+                        }
+                    },
                     modifier = Modifier
                         .size(48.dp)
                         .testTag("admin_submodule_back")
@@ -331,7 +374,11 @@ fun AdminSubmoduleScaffold(
                 }
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = module.label,
+                    text = if (module == AdminModule.PAPERS && activePaperSubject != null) {
+                        "${activePaperSubject!!.name} Papers"
+                    } else {
+                        module.label
+                    },
                     fontFamily = OutfitFontFamily,
                     fontWeight = FontWeight.Bold,
                     fontSize = 20.sp,
@@ -419,11 +466,24 @@ fun AdminSubmoduleScaffold(
                         AdminActionHeader("All Subjects (${subjects.size})", "Add Subject", onOpenAddSubject)
                     }
                     items(subjects, key = { it.id }) { s ->
+                        val classSubjects = subjects.filter { it.classGrade == s.classGrade }
+                        val paperCount = examPapers.count { ExamPaperGrouping.matchPaperToSubject(it, s, classSubjects) }
+                        val prevCount = examPapers.count {
+                            ExamPaperGrouping.matchPaperToSubject(it, s, classSubjects) &&
+                                PaperCategory.fromKey(it.paperCategory) == PaperCategory.PREVIOUS_YEAR
+                        }
                         AdminDarkRowCard(
                             title = "Class ${s.classGrade} • ${s.name}",
-                            subtitle = s.subtitle,
+                            subtitle = "${s.subtitle.ifBlank { "Subject" }} • $prevCount Previous Year / $paperCount total papers",
                             badge = if (s.published) "Published" else "Draft",
                             onClick = { onEditSubject(s) },
+                            extraActionLabel = "Papers ($paperCount)",
+                            extraActionTag = "subject_papers_${s.id}",
+                            onExtraAction = {
+                                activePaperSubject = s
+                                paperCategoryFilter = null
+                                onNavigateModule(AdminModule.PAPERS)
+                            },
                             editTag = "edit_subject_${s.id}",
                             onEdit = { onEditSubject(s) },
                             publishTag = "publish_subject_${s.id}",
@@ -841,85 +901,391 @@ fun AdminSubmoduleScaffold(
                 }
 
                 AdminModule.PAPERS -> {
-                    item {
-                        AdminActionHeader("Exam, Model & Sample Papers (${examPapers.size})", "Add Paper") {
-                            editingPaper = null
-                            showPaperDialog = true
-                        }
-                    }
-                    items(examPapers, key = { it.id }) { ep ->
-                        Tactile3DCard(
-                            faceBrush = Brush.linearGradient(
-                                listOf(
-                                    Color(0xFF1D2761).copy(alpha = 0.94f),
-                                    Color(0xFF11173D).copy(alpha = 0.96f)
-                                )
-                            ),
-                            depthColor = Color(0xFF070B21),
-                            shadowColor = Color(0xFF05081A),
-                            highlightBorderColor = Color.White.copy(alpha = 0.28f),
-                            borderEndColor = NavyCardBorder,
-                            cornerRadius = 18.dp,
-                            depthHeight = 4.dp,
-                            floatingLift = 4.dp,
-                            glassGlossAlpha = 0.65f,
-                            onClick = { editingPaper = ep },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(14.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
+                    val selectedSubj = activePaperSubject
+                    if (selectedSubj == null) {
+                        item {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
                                     Text(
-                                        text = ep.title,
-                                        style = MaterialTheme.typography.titleSmall,
+                                        text = "Subject Question Papers (${examPapers.size})",
+                                        style = MaterialTheme.typography.titleMedium,
                                         color = Color.White,
-                                        fontWeight = FontWeight.Bold
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.weight(1f)
                                     )
-                                    Spacer(modifier = Modifier.height(3.dp))
-                                    Text(
-                                        text = "Class ${ep.classGrade} • ${ep.subjectName} • ${PaperCategory.fromKey(ep.paperCategory).label} • ${ep.year} • ${ep.fileSizeLabel}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = Color(0xFF9AA5D1)
-                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        OutlinedButton(
+                                            onClick = onOpenAddSubject,
+                                            modifier = Modifier.testTag("papers_add_subject_btn")
+                                        ) {
+                                            Icon(Icons.Rounded.Add, contentDescription = null, tint = Color(0xFFC5A6FF), modifier = Modifier.size(16.dp))
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text("Subject", color = Color(0xFFC5A6FF), maxLines = 1)
+                                        }
+                                        OutlinedButton(
+                                            onClick = {
+                                                editingPaper = null
+                                                paperDialogSubject = null
+                                                showPaperDialog = true
+                                            },
+                                            modifier = Modifier.testTag("papers_quick_add_btn")
+                                        ) {
+                                            Icon(Icons.Rounded.Add, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text("Paper", color = Color.White, maxLines = 1)
+                                        }
+                                    }
                                 }
-                                Spacer(modifier = Modifier.width(4.dp))
-                                IconButton(
-                                    onClick = { editingPaper = ep },
-                                    modifier = Modifier.testTag("edit_paper_${ep.id}")
+                                Row(
+                                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Edit,
-                                        contentDescription = "Edit paper, PDF & images",
-                                        tint = Color(0xFFC5A6FF)
-                                    )
-                                }
-                                IconButton(
-                                    onClick = { onTogglePublishExamPaper(ep) },
-                                    modifier = Modifier.testTag("publish_paper_${ep.id}")
-                                ) {
-                                    Icon(
-                                        imageVector = if (ep.published) Icons.Rounded.Publish else Icons.Rounded.Unpublished,
-                                        contentDescription = "Toggle publish",
-                                        tint = if (ep.published) GreenStart else OrangeStart
-                                    )
-                                }
-                                IconButton(
-                                    onClick = {
-                                        pendingDelete = Triple(
-                                            "Delete Exam Paper?",
-                                            "Delete \"${ep.title}\" and its attachments?",
-                                            { onDeleteExamPaper(ep.id) }
+                                    val allSelected = paperClassFilter == null
+                                    Surface(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable { paperClassFilter = null }
+                                            .testTag("admin_paper_class_all"),
+                                        color = if (allSelected) ElectricPurple else NavyCard,
+                                        shape = RoundedCornerShape(10.dp)
+                                    ) {
+                                        Text(
+                                            text = "All Classes",
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                            color = Color.White,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = if (allSelected) FontWeight.Bold else FontWeight.Medium
                                         )
-                                    },
-                                    modifier = Modifier.testTag("delete_paper_${ep.id}")
+                                    }
+                                    availableGrades.forEach { g ->
+                                        val selected = paperClassFilter == g
+                                        Surface(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .clickable { paperClassFilter = g }
+                                                .testTag("admin_paper_class_$g"),
+                                            color = if (selected) ElectricPurple else NavyCard,
+                                            shape = RoundedCornerShape(10.dp)
+                                        ) {
+                                            Text(
+                                                text = "Class $g",
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                                color = Color.White,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        val gradesToShow = if (paperClassFilter != null) {
+                            listOf(paperClassFilter!!)
+                        } else {
+                            (subjects.map { it.classGrade } + examPapers.map { it.classGrade })
+                                .distinct()
+                                .sorted()
+                        }
+                        val subjectGroups = gradesToShow.flatMap { grade ->
+                            ExamPaperGrouping.groupBySubject(
+                                classGrade = grade,
+                                subjects = subjects,
+                                papers = examPapers,
+                                categoryKey = null,
+                                includeEmptySubjects = true,
+                                publishedOnly = false
+                            )
+                        }
+
+                        if (subjectGroups.isEmpty()) {
+                            item {
+                                Tactile3DCard(
+                                    faceBrush = Brush.linearGradient(
+                                        listOf(Color(0xFF1D2761).copy(alpha = 0.94f), Color(0xFF11173D).copy(alpha = 0.96f))
+                                    ),
+                                    depthColor = Color(0xFF070B21),
+                                    shadowColor = Color(0xFF05081A),
+                                    highlightBorderColor = Color.White.copy(alpha = 0.28f),
+                                    borderEndColor = NavyCardBorder,
+                                    cornerRadius = 18.dp,
+                                    depthHeight = 4.dp,
+                                    floatingLift = 4.dp,
+                                    modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Delete,
-                                        contentDescription = "Delete paper",
-                                        tint = DangerRed
-                                    )
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(20.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Text(
+                                            text = "No Subjects Created Yet",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = Color.White,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = "Create a Subject first, then open it to upload Previous Year, Model, or Sample question papers without mixing subjects.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = Color(0xFF9AA5D1)
+                                        )
+                                        OutlinedButton(onClick = onOpenAddSubject) {
+                                            Icon(Icons.Rounded.Add, contentDescription = null, tint = Color(0xFFC5A6FF), modifier = Modifier.size(16.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("Create Subject", color = Color(0xFFC5A6FF))
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            items(subjectGroups, key = { "${it.subject.classGrade}_${it.subject.id}" }) { group ->
+                                val subj = group.subject
+                                val prevCount = group.papers.count { PaperCategory.fromKey(it.paperCategory) == PaperCategory.PREVIOUS_YEAR }
+                                val modelCount = group.papers.count { PaperCategory.fromKey(it.paperCategory) == PaperCategory.MODEL_PAPER }
+                                val sampleCount = group.papers.count { PaperCategory.fromKey(it.paperCategory) == PaperCategory.SAMPLE_PAPER }
+                                Tactile3DCard(
+                                    faceBrush = Brush.linearGradient(
+                                        listOf(
+                                            Color(0xFF1D2761).copy(alpha = 0.94f),
+                                            Color(0xFF11173D).copy(alpha = 0.96f)
+                                        )
+                                    ),
+                                    depthColor = Color(0xFF070B21),
+                                    shadowColor = Color(0xFF05081A),
+                                    highlightBorderColor = Color.White.copy(alpha = 0.28f),
+                                    borderEndColor = NavyCardBorder,
+                                    cornerRadius = 18.dp,
+                                    depthHeight = 4.dp,
+                                    floatingLift = 4.dp,
+                                    glassGlossAlpha = 0.65f,
+                                    onClick = {
+                                        activePaperSubject = subj
+                                        paperCategoryFilter = null
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("admin_paper_subject_${subj.id}")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(14.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        SubjectIconBadge(
+                                            iconKey = subj.iconKey,
+                                            colorKey = subj.colorKey,
+                                            size = 44.dp
+                                        )
+                                        Spacer(modifier = Modifier.width(12.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Class ${subj.classGrade} • ${subj.name}",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                color = Color.White,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Spacer(modifier = Modifier.height(3.dp))
+                                            Text(
+                                                text = "Prev Year: $prevCount • Model: $modelCount • Sample: $sampleCount",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = Color(0xFF9AA5D1)
+                                            )
+                                        }
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                            contentDescription = "Open ${subj.name} papers",
+                                            tint = Color(0xFFC5A6FF)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        val classSubjects = subjects.filter { it.classGrade == selectedSubj.classGrade }
+                        val subjectPapersAll = examPapers
+                            .filter { ExamPaperGrouping.matchPaperToSubject(it, selectedSubj, classSubjects) }
+                            .sortedWith(compareByDescending<ExamPaper> { it.year }.thenBy { it.title.lowercase() })
+                        val subjectPapersFiltered = if (paperCategoryFilter == null) {
+                            subjectPapersAll
+                        } else {
+                            subjectPapersAll.filter { PaperCategory.fromKey(it.paperCategory) == paperCategoryFilter }
+                        }
+
+                        item {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                AdminActionHeader(
+                                    title = "${selectedSubj.name} • Class ${selectedSubj.classGrade} (${subjectPapersFiltered.size})",
+                                    buttonText = "Add Paper"
+                                ) {
+                                    editingPaper = null
+                                    paperDialogSubject = selectedSubj
+                                    showPaperDialog = true
+                                }
+                                Row(
+                                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Surface(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable { paperCategoryFilter = null }
+                                            .testTag("admin_subject_paper_cat_all"),
+                                        color = if (paperCategoryFilter == null) ElectricPurple else NavyCard,
+                                        shape = RoundedCornerShape(10.dp)
+                                    ) {
+                                        Text(
+                                            text = "All (${subjectPapersAll.size})",
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                            color = Color.White,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = if (paperCategoryFilter == null) FontWeight.Bold else FontWeight.Medium
+                                        )
+                                    }
+                                    listOf(
+                                        PaperCategory.PREVIOUS_YEAR,
+                                        PaperCategory.MODEL_PAPER,
+                                        PaperCategory.SAMPLE_PAPER
+                                    ).forEach { cat ->
+                                        val selected = paperCategoryFilter == cat
+                                        val catCount = subjectPapersAll.count { PaperCategory.fromKey(it.paperCategory) == cat }
+                                        Surface(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .clickable { paperCategoryFilter = cat }
+                                                .testTag("admin_subject_paper_cat_${cat.key}"),
+                                            color = if (selected) ElectricPurple else NavyCard,
+                                            shape = RoundedCornerShape(10.dp)
+                                        ) {
+                                            Text(
+                                                text = "${cat.label} ($catCount)",
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                                color = Color.White,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (subjectPapersFiltered.isEmpty()) {
+                            item {
+                                Tactile3DCard(
+                                    faceBrush = Brush.linearGradient(
+                                        listOf(Color(0xFF1D2761).copy(alpha = 0.94f), Color(0xFF11173D).copy(alpha = 0.96f))
+                                    ),
+                                    depthColor = Color(0xFF070B21),
+                                    shadowColor = Color(0xFF05081A),
+                                    highlightBorderColor = Color.White.copy(alpha = 0.28f),
+                                    borderEndColor = NavyCardBorder,
+                                    cornerRadius = 18.dp,
+                                    depthHeight = 4.dp,
+                                    floatingLift = 4.dp,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(20.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text(
+                                            text = "No question papers in ${selectedSubj.name} yet",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = Color.White,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = "Tap + Add Paper above to upload a Previous Year, Model, or Sample paper inside ${selectedSubj.name}.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = Color(0xFF9AA5D1)
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                            items(subjectPapersFiltered, key = { it.id }) { ep ->
+                                Tactile3DCard(
+                                    faceBrush = Brush.linearGradient(
+                                        listOf(
+                                            Color(0xFF1D2761).copy(alpha = 0.94f),
+                                            Color(0xFF11173D).copy(alpha = 0.96f)
+                                        )
+                                    ),
+                                    depthColor = Color(0xFF070B21),
+                                    shadowColor = Color(0xFF05081A),
+                                    highlightBorderColor = Color.White.copy(alpha = 0.28f),
+                                    borderEndColor = NavyCardBorder,
+                                    cornerRadius = 18.dp,
+                                    depthHeight = 4.dp,
+                                    floatingLift = 4.dp,
+                                    glassGlossAlpha = 0.65f,
+                                    onClick = { editingPaper = ep },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(14.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = ep.title,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                color = Color.White,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Spacer(modifier = Modifier.height(3.dp))
+                                            Text(
+                                                text = "${PaperCategory.fromKey(ep.paperCategory).label} • ${ep.year} • ${ep.fileSizeLabel}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = Color(0xFF9AA5D1)
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        IconButton(
+                                            onClick = { editingPaper = ep },
+                                            modifier = Modifier.testTag("edit_paper_${ep.id}")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Edit,
+                                                contentDescription = "Edit paper, PDF & images",
+                                                tint = Color(0xFFC5A6FF)
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { onTogglePublishExamPaper(ep) },
+                                            modifier = Modifier.testTag("publish_paper_${ep.id}")
+                                        ) {
+                                            Icon(
+                                                imageVector = if (ep.published) Icons.Rounded.Publish else Icons.Rounded.Unpublished,
+                                                contentDescription = "Toggle publish",
+                                                tint = if (ep.published) GreenStart else OrangeStart
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = {
+                                                pendingDelete = Triple(
+                                                    "Delete Exam Paper?",
+                                                    "Delete \"${ep.title}\" and its attachments?",
+                                                    { onDeleteExamPaper(ep.id) }
+                                                )
+                                            },
+                                            modifier = Modifier.testTag("delete_paper_${ep.id}")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Delete,
+                                                contentDescription = "Delete paper",
+                                                tint = DangerRed
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1273,6 +1639,9 @@ private fun AdminDarkRowCard(
     subtitle: String,
     badge: String,
     onClick: (() -> Unit)? = null,
+    extraActionLabel: String? = null,
+    extraActionTag: String = "admin_row_extra",
+    onExtraAction: (() -> Unit)? = null,
     editTag: String = "admin_row_edit",
     onEdit: (() -> Unit)? = null,
     publishTag: String = "admin_row_publish",
@@ -1299,60 +1668,96 @@ private fun AdminDarkRowCard(
         onClick = onClick,
         modifier = Modifier.fillMaxWidth()
     ) {
-        Row(
-            modifier = Modifier.padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.titleSmall, color = Color.White, fontWeight = FontWeight.Bold)
-                Spacer(modifier = Modifier.height(3.dp))
-                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Color(0xFF9AA5D1))
-            }
-            Spacer(modifier = Modifier.width(6.dp))
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(
-                        Brush.linearGradient(
-                            listOf(Color(0xFF28336D), NavyCard)
-                        )
-                    )
-                    .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(10.dp))
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = badge,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color(0xFFC5A6FF),
-                    fontWeight = FontWeight.Bold
-                )
-            }
-            if (onEdit != null) {
-                IconButton(
-                    onClick = onEdit,
-                    modifier = Modifier.testTag(editTag)
-                ) {
-                    Icon(Icons.Rounded.Edit, contentDescription = "Edit $title", tint = Color(0xFFC5A6FF))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(title, style = MaterialTheme.typography.titleSmall, color = Color.White, fontWeight = FontWeight.Bold)
+                    Spacer(modifier = Modifier.height(3.dp))
+                    Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Color(0xFF9AA5D1))
                 }
-            }
-            if (onTogglePublish != null) {
-                IconButton(
-                    onClick = onTogglePublish,
-                    modifier = Modifier.testTag(publishTag)
+                Spacer(modifier = Modifier.width(6.dp))
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(
+                            Brush.linearGradient(
+                                listOf(Color(0xFF28336D), NavyCard)
+                            )
+                        )
+                        .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(10.dp))
                 ) {
-                    Icon(
-                        imageVector = if (isPublished) Icons.Rounded.Publish else Icons.Rounded.Unpublished,
-                        contentDescription = if (isPublished) "Published (tap to draft)" else "Draft (tap to publish)",
-                        tint = if (isPublished) GreenStart else OrangeStart
+                    Text(
+                        text = badge,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color(0xFFC5A6FF),
+                        fontWeight = FontWeight.Bold
                     )
                 }
+                if (onEdit != null) {
+                    IconButton(
+                        onClick = onEdit,
+                        modifier = Modifier.testTag(editTag)
+                    ) {
+                        Icon(Icons.Rounded.Edit, contentDescription = "Edit $title", tint = Color(0xFFC5A6FF))
+                    }
+                }
+                if (onTogglePublish != null) {
+                    IconButton(
+                        onClick = onTogglePublish,
+                        modifier = Modifier.testTag(publishTag)
+                    ) {
+                        Icon(
+                            imageVector = if (isPublished) Icons.Rounded.Publish else Icons.Rounded.Unpublished,
+                            contentDescription = if (isPublished) "Published (tap to draft)" else "Draft (tap to publish)",
+                            tint = if (isPublished) GreenStart else OrangeStart
+                        )
+                    }
+                }
+                if (onDelete != null) {
+                    IconButton(
+                        onClick = onDelete,
+                        modifier = Modifier.testTag(deleteTag)
+                    ) {
+                        Icon(Icons.Rounded.Delete, contentDescription = "Delete $title", tint = DangerRed)
+                    }
+                }
             }
-            if (onDelete != null) {
-                IconButton(
-                    onClick = onDelete,
-                    modifier = Modifier.testTag(deleteTag)
+            if (!extraActionLabel.isNullOrBlank() && onExtraAction != null) {
+                Surface(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(onClick = onExtraAction)
+                        .testTag(extraActionTag),
+                    color = ElectricPurple.copy(alpha = 0.22f),
+                    shape = RoundedCornerShape(10.dp)
                 ) {
-                    Icon(Icons.Rounded.Delete, contentDescription = "Delete $title", tint = DangerRed)
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PictureAsPdf,
+                            contentDescription = null,
+                            tint = Color(0xFFC5A6FF),
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = extraActionLabel,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color.White,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = Color(0xFFC5A6FF),
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
                 }
             }
         }
@@ -1685,31 +2090,55 @@ fun AdminChapterEditorDialog(
 fun AdminExamPaperEditorDialog(
     subjects: List<SubjectItem>,
     initialPaper: ExamPaper?,
+    initialSubject: SubjectItem? = null,
+    initialCategory: PaperCategory = PaperCategory.PREVIOUS_YEAR,
     availableGrades: List<Long> = (6L..12L).toList(),
     onLoadAttachments: suspend (String) -> Result<List<ResolvedPaperAttachment>>,
+    onQuickCreateSubject: (() -> Unit)? = null,
     onDismiss: () -> Unit,
     onSave: (ExamPaper, List<PaperAttachmentDraft>, (Boolean) -> Unit) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val gradeChoices = remember(availableGrades, initialPaper?.classGrade) {
-        (availableGrades + listOfNotNull(initialPaper?.classGrade))
+    val gradeChoices = remember(availableGrades, initialPaper?.classGrade, initialSubject?.classGrade) {
+        (availableGrades + listOfNotNull(initialPaper?.classGrade, initialSubject?.classGrade))
             .distinct()
             .sorted()
             .ifEmpty { (6L..12L).toList() }
     }
 
-    var selectedGrade by remember(initialPaper?.id) {
-        mutableLongStateOf(initialPaper?.classGrade ?: gradeChoices.firstOrNull() ?: 7L)
+    val startingGrade = initialPaper?.classGrade
+        ?: initialSubject?.classGrade
+        ?: gradeChoices.firstOrNull()
+        ?: 7L
+
+    var selectedGrade by remember(initialPaper?.id, initialSubject?.id) {
+        mutableLongStateOf(startingGrade)
     }
-    var selectedCategory by remember(initialPaper?.id) {
+    var selectedCategory by remember(initialPaper?.id, initialCategory) {
         mutableStateOf(
             if (initialPaper != null) PaperCategory.fromKey(initialPaper.paperCategory)
-            else PaperCategory.MODEL_PAPER
+            else initialCategory
         )
     }
-    var subjectName by remember(initialPaper?.id) {
-        mutableStateOf(initialPaper?.subjectName?.ifBlank { "Mathematics" } ?: "Mathematics")
+    val initialClassSubjects = remember(subjects, startingGrade) {
+        subjects.filter { it.classGrade == startingGrade }
+    }
+    var selectedSubjectId by remember(initialPaper?.id, initialSubject?.id) {
+        mutableStateOf(
+            initialPaper?.subjectId?.takeIf { it.isNotBlank() }
+                ?: initialSubject?.id
+                ?: initialClassSubjects.firstOrNull()?.id
+                ?: ""
+        )
+    }
+    var subjectName by remember(initialPaper?.id, initialSubject?.id) {
+        mutableStateOf(
+            initialPaper?.subjectName?.ifBlank { initialSubject?.name ?: "" }
+                ?: initialSubject?.name
+                ?: initialClassSubjects.firstOrNull()?.name
+                ?: ""
+        )
     }
     var yearText by remember(initialPaper?.id) {
         mutableStateOf((initialPaper?.year ?: 2026L).toString())
@@ -1782,9 +2211,18 @@ fun AdminExamPaperEditorDialog(
         }
     }
 
-    val gradeSubjects = remember(subjects, selectedGrade) {
-        subjects.filter { it.classGrade == selectedGrade }.map { it.name }.distinct()
-            .ifEmpty { listOf("Mathematics", "Science", "English", "Social Science", "Hindi") }
+    val gradeSubjectItems = remember(subjects, selectedGrade) {
+        subjects.filter { it.classGrade == selectedGrade }.sortedBy { it.name.lowercase() }
+    }
+
+    LaunchedEffect(selectedGrade, gradeSubjectItems) {
+        val currentStillValid = gradeSubjectItems.any {
+            it.id == selectedSubjectId || it.name.equals(subjectName, ignoreCase = true)
+        }
+        if (!currentStillValid && gradeSubjectItems.isNotEmpty() && initialPaper == null) {
+            selectedSubjectId = gradeSubjectItems.first().id
+            subjectName = gradeSubjectItems.first().name
+        }
     }
 
     AlertDialog(
@@ -1809,7 +2247,16 @@ fun AdminExamPaperEditorDialog(
                         Surface(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(8.dp))
-                                .clickable { selectedGrade = g }
+                                .clickable {
+                                    selectedGrade = g
+                                    val firstForGrade = subjects.firstOrNull { it.classGrade == g }
+                                    if (firstForGrade != null) {
+                                        selectedSubjectId = firstForGrade.id
+                                        subjectName = firstForGrade.name
+                                    } else {
+                                        selectedSubjectId = ""
+                                    }
+                                }
                                 .testTag("paper_class_$g"),
                             color = if (selectedGrade == g) ElectricPurple else MaterialTheme.colorScheme.surfaceVariant,
                             shape = RoundedCornerShape(8.dp)
@@ -1848,24 +2295,51 @@ fun AdminExamPaperEditorDialog(
                     }
                 }
 
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    gradeSubjects.forEach { subj ->
-                        Surface(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable { subjectName = subj },
-                            color = if (subjectName.equals(subj, ignoreCase = true)) ElectricPurple else MaterialTheme.colorScheme.surfaceVariant,
-                            shape = RoundedCornerShape(8.dp)
-                        ) {
-                            Text(
-                                text = subj,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
-                                color = if (subjectName.equals(subj, ignoreCase = true)) Color.White else MaterialTheme.colorScheme.onSurface,
-                                style = MaterialTheme.typography.labelSmall
-                            )
+                Text("Subject", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (gradeSubjectItems.isEmpty()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "No subjects in Class $selectedGrade yet.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = OrangeStart,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (onQuickCreateSubject != null) {
+                            TextButton(onClick = onQuickCreateSubject) {
+                                Text("+ Create Subject")
+                            }
+                        }
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        gradeSubjectItems.forEach { subj ->
+                            val isSelected = selectedSubjectId == subj.id ||
+                                (selectedSubjectId.isBlank() && subjectName.equals(subj.name, ignoreCase = true))
+                            Surface(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable {
+                                        selectedSubjectId = subj.id
+                                        subjectName = subj.name
+                                    }
+                                    .testTag("paper_subject_${subj.id}"),
+                                color = if (isSelected) ElectricPurple else MaterialTheme.colorScheme.surfaceVariant,
+                                shape = RoundedCornerShape(8.dp)
+                            ) {
+                                Text(
+                                    text = subj.name,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                    color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface,
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            }
                         }
                     }
                 }
@@ -1881,8 +2355,13 @@ fun AdminExamPaperEditorDialog(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = subjectName,
-                        onValueChange = { subjectName = it },
-                        label = { Text("Subject") },
+                        onValueChange = {
+                            subjectName = it
+                            selectedSubjectId = gradeSubjectItems.firstOrNull { sub ->
+                                sub.name.equals(it.trim(), ignoreCase = true)
+                            }?.id ?: ""
+                        },
+                        label = { Text("Subject Name") },
                         modifier = Modifier.weight(1.4f)
                     )
                     OutlinedTextField(
@@ -1981,16 +2460,19 @@ fun AdminExamPaperEditorDialog(
                 onClick = {
                     val cleanTitle = title.trim()
                     if (cleanTitle.isEmpty()) return@TextButton
-                    val cleanSubject = subjectName.trim().ifBlank { "Mathematics" }
-                    val matchedSubjectId = subjects.firstOrNull {
-                        it.classGrade == selectedGrade && it.name.equals(cleanSubject, ignoreCase = true)
-                    }?.id ?: "sub_${cleanSubject.lowercase().replace(" ", "_")}_$selectedGrade"
+                    val cleanSubject = subjectName.trim().ifBlank { "General" }
+                    val matchedSubject = gradeSubjectItems.firstOrNull {
+                        it.id == selectedSubjectId || it.name.equals(cleanSubject, ignoreCase = true)
+                    }
+                    val matchedSubjectId = matchedSubject?.id
+                        ?: "sub_${cleanSubject.lowercase().replace(" ", "_")}_$selectedGrade"
+                    val resolvedSubjectName = matchedSubject?.name ?: cleanSubject
                     val parsedYear = (yearText.toLongOrNull() ?: 2026L).coerceIn(2000L, 2035L)
                     val summaryContent = content.trim().ifBlank {
                         if (drafts.isNotEmpty()) {
                             "Attached files: ${drafts.joinToString(", ") { it.fileName }}"
                         } else {
-                            "Full model paper questions & marking scheme."
+                            "Full question paper & marking scheme."
                         }
                     }
                     isSaving = true
@@ -1998,7 +2480,7 @@ fun AdminExamPaperEditorDialog(
                     val paperToSave = (initialPaper ?: ExamPaper()).copy(
                         classGrade = selectedGrade,
                         subjectId = matchedSubjectId,
-                        subjectName = cleanSubject,
+                        subjectName = resolvedSubjectName,
                         title = cleanTitle,
                         paperCategory = selectedCategory.key,
                         year = parsedYear,

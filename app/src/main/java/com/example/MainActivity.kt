@@ -429,11 +429,18 @@ private fun StudentShellScreen(
     val visibleQuestions = remember(allQuestions, visibleQuizIds) {
         allQuestions.filter { it.published && it.quizId in visibleQuizIds }
     }
-    val visibleExamPapers = remember(examPapers, visibleGrades, visibleSubjectIds) {
+    val visibleExamPapers = remember(examPapers, visibleGrades, visibleSubjects, visibleSubjectIds) {
+        val visibleSubjectNamesByGrade = visibleSubjects
+            .map { it.classGrade to it.name.trim().lowercase() }
+            .toSet()
         examPapers.filter {
             it.published &&
                 it.classGrade in visibleGrades &&
-                (it.subjectId.isBlank() || it.subjectId in visibleSubjectIds)
+                (
+                    it.subjectId.isBlank() ||
+                        it.subjectId in visibleSubjectIds ||
+                        (it.classGrade to it.subjectName.trim().lowercase()) in visibleSubjectNamesByGrade
+                    )
         }
     }
     val visibleAnnouncements = remember(announcements, visibleGrades) {
@@ -509,6 +516,7 @@ private fun StudentShellScreen(
                 StudentSubRoute.EXAM_PAPERS -> ExamPapersScreen(
                     selectedClass = effectiveSelectedClass,
                     availableClasses = visibleClasses,
+                    subjects = visibleSubjects,
                     examPapers = visibleExamPapers,
                     downloadedPaperIds = downloadedPaperIds,
                     onToggleDownloadPaper = viewModel::toggleExamPaperDownload,
