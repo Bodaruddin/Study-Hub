@@ -201,8 +201,11 @@ class SupabaseRestClient(
         require(isValidEndpointUrl(cleanUrl)) {
             "Enter a valid public HTTPS Supabase Project URL (e.g. https://xxxx.supabase.co)."
         }
+        require(!cleanKey.startsWith("sb_secret_", ignoreCase = true)) {
+            "Do not use a Secret key in the app. Enter your Publishable (sb_publishable_...) or Anon key."
+        }
         require(isValidAnonKey(cleanKey)) {
-            "Enter a valid Supabase Anon / Public Key."
+            "Enter a valid Supabase Publishable / Anon Key."
         }
         prefs?.edit()
             ?.putString(KEY_ENC_MANUAL_URL, encryptSecret(cleanUrl))
@@ -253,9 +256,7 @@ class SupabaseRestClient(
 
             val classesReq = Request.Builder()
                 .url(classesUrl)
-                .header("apikey", testKey)
-                .header("Authorization", "Bearer $testKey")
-                .header("Accept", "application/json")
+                .applySupabaseHeaders(testKey)
                 .get()
                 .build()
 
@@ -269,23 +270,25 @@ class SupabaseRestClient(
                         .build()
                     val profilesReq = Request.Builder()
                         .url(profilesUrl)
-                        .header("apikey", testKey)
-                        .header("Authorization", "Bearer $testKey")
-                        .header("Accept", "application/json")
+                        .applySupabaseHeaders(testKey)
                         .get()
                         .build()
-                    val profilesOk = runCatching {
-                        client.newCall(profilesReq).execute().use { it.isSuccessful }
-                    }.getOrDefault(false)
+                    val profilesCode = runCatching {
+                        client.newCall(profilesReq).execute().use { it.code }
+                    }.getOrDefault(0)
 
-                    return@withContext if (profilesOk) {
-                        SupabaseTestResult(
+                    return@withContext when (profilesCode) {
+                        in 200..299 -> SupabaseTestResult(
                             connected = true,
                             schemaReady = true,
                             message = "Connected! Supabase project and all StudyHub tables are ready."
                         )
-                    } else {
-                        SupabaseTestResult(
+                        401, 403 -> SupabaseTestResult(
+                            connected = false,
+                            schemaReady = false,
+                            message = "Authentication failed ($profilesCode) on user_profiles. Check your Publishable/Anon Key and run SQL grants."
+                        )
+                        else -> SupabaseTestResult(
                             connected = true,
                             schemaReady = false,
                             message = "Connected to Supabase, but some tables are missing. Copy & run the SQL schema in Supabase SQL Editor."
@@ -457,13 +460,22 @@ class SupabaseRestClient(
         }
     }
 
+    private fun Request.Builder.applySupabaseHeaders(key: String): Request.Builder = apply {
+        header("apikey", key)
+        if (isLegacyJwtKey(key)) {
+            header("Authorization", "Bearer $key")
+        }
+        header("Accept", "application/json")
+    }
+
     private fun baseRequestBuilder(url: HttpUrl, key: String): Request.Builder =
         Request.Builder()
             .url(url)
-            .header("apikey", key)
-            .header("Authorization", "Bearer $key")
+            .applySupabaseHeaders(key)
             .header("Content-Type", "application/json")
-            .header("Accept", "application/json")
+
+    internal fun buildRequestForTesting(url: HttpUrl, key: String): Request =
+        baseRequestBuilder(url, key).get().build()
 
     private fun executeForJsonArray(request: Request, action: String): JSONArray {
         client.newCall(request).execute().use { response ->
@@ -484,7 +496,7 @@ class SupabaseRestClient(
     private fun buildHttpError(code: Int, @Suppress("UNUSED_PARAMETER") rawBody: String, action: String): SupabaseApiException {
         val hint = when {
             code in 300..399 -> "Supabase rejected redirect ($code): check your Project URL."
-            code == 401 || code == 403 -> "Supabase rejected request ($code): check Anon Key or run SQL grants."
+            code == 401 || code == 403 -> "Supabase rejected request ($code): check Publishable/Anon Key or run SQL grants."
             code == 404 -> "Supabase table missing ($code): run the SQL schema in Supabase SQL Editor."
             else -> "Supabase $action failed ($code)."
         }
@@ -542,9 +554,15 @@ class SupabaseRestClient(
             return true
         }
 
+        fun isLegacyJwtKey(rawKey: String): Boolean {
+            val key = rawKey.trim()
+            return !key.startsWith("sb_", ignoreCase = true) && key.count { it == '.' } == 2
+        }
+
         fun isValidAnonKey(rawKey: String): Boolean {
             val key = rawKey.trim()
             return key.length >= 20 &&
+                !key.startsWith("sb_secret_", ignoreCase = true) &&
                 !key.contains("YOUR_SUPABASE_ANON_KEY", ignoreCase = true) &&
                 !key.any { it.isWhitespace() }
         }

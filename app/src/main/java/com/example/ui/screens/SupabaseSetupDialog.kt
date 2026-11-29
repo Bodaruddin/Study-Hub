@@ -186,7 +186,7 @@ fun AdminSupabaseSetupDialog(
                                 text = if (status.configured) {
                                     "Source: ${status.sourceLabel} • Key: ${status.savedKeyPreview}"
                                 } else {
-                                    "Enter your Project URL & Anon Key from Supabase Settings → API."
+                                    "Enter your Project URL & Publishable/Anon Key from Supabase Settings → API."
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = Color(0xFFC5CEF0)
@@ -225,13 +225,13 @@ fun AdminSupabaseSetupDialog(
                         keyInput = it
                         validationError = null
                     },
-                    label = { Text("Supabase Anon / Public Key") },
+                    label = { Text("Supabase Publishable / Anon Key") },
                     placeholder = {
                         Text(
                             if (status.hasManualOverride) {
                                 "Saved (${status.savedKeyPreview}) — paste to replace"
                             } else {
-                                "eyJhbGciOi..."
+                                "sb_publishable_... or eyJhbGciOi..."
                             }
                         )
                     },

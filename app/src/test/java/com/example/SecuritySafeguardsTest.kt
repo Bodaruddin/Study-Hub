@@ -10,8 +10,10 @@ import com.example.data.remote.AttachmentMediaHelper
 import com.example.data.remote.SupabaseRestClient
 import java.io.File
 import kotlinx.coroutines.test.runTest
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -191,5 +193,30 @@ class SecuritySafeguardsTest {
         assertTrue(adminPatch.getBoolean("blocked"))
         assertFalse(adminPatch.has("role"))
         assertTrue(adminPatch.has("updated_at"))
+    }
+
+    @Test
+    fun `supabase publishable key omits Authorization Bearer header while legacy jwt includes it and rejects secret keys`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val client = SupabaseRestClient(context, "", "")
+        val endpoint = "https://abcdefghijkl.supabase.co/rest/v1/classes".toHttpUrl()
+
+        val publishableKey = "sb_publishable_example_public_key_123456"
+        assertFalse(SupabaseRestClient.isLegacyJwtKey(publishableKey))
+        assertTrue(SupabaseRestClient.isValidAnonKey(publishableKey))
+
+        val pubReq = client.buildRequestForTesting(endpoint, publishableKey)
+        assertEquals(publishableKey, pubReq.header("apikey"))
+        assertNull(pubReq.header("Authorization"))
+
+        val legacyJwt = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJyb2xlIjoiYW5vbiJ9.signature123"
+        assertTrue(SupabaseRestClient.isLegacyJwtKey(legacyJwt))
+        assertTrue(SupabaseRestClient.isValidAnonKey(legacyJwt))
+
+        val jwtReq = client.buildRequestForTesting(endpoint, legacyJwt)
+        assertEquals(legacyJwt, jwtReq.header("apikey"))
+        assertEquals("Bearer $legacyJwt", jwtReq.header("Authorization"))
+
+        assertFalse(SupabaseRestClient.isValidAnonKey("sb_secret_never_ship_in_client_123456"))
     }
 }

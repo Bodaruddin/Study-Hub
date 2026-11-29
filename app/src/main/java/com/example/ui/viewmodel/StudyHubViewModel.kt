@@ -1078,8 +1078,23 @@ class StudyHubViewModel(
         }
     }
 
-    suspend fun testSupabaseConnection(url: String, anonKey: String): SupabaseTestResult =
-        repository.testSupabaseConnection(url, anonKey)
+    suspend fun testSupabaseConnection(url: String, anonKey: String): SupabaseTestResult {
+        val result = repository.testSupabaseConnection(url, anonKey)
+        val currentStatus = repository.getSupabaseConnectionStatus()
+        if (result.connected && result.schemaReady &&
+            anonKey.isBlank() &&
+            currentStatus.configured &&
+            (url.isBlank() || url.trim().trimEnd('/').equals(currentStatus.savedUrl.trimEnd('/'), ignoreCase = true))
+        ) {
+            if (!profileSyncedToCloud) {
+                repository.ensureUserProfile(currentUserId, currentUserName, currentUserEmail)
+                    .onSuccess { profileSyncedToCloud = true }
+            }
+            repository.syncCurriculumFromCloud(isAuthorizedAdmin)
+            loadAdminUsers(showFeedback = false)
+        }
+        return result
+    }
 
     suspend fun saveManualSupabaseConfig(url: String, anonKey: String): Result<SupabaseTestResult> {
         val result = repository.saveManualSupabaseConfig(url, anonKey)
